@@ -12,11 +12,16 @@ parser.
 python -m pip install sqlmesh-semantic-rails-contracts
 ```
 
-Contract generation also needs the engine-owned producer:
+Contract generation also needs the engine-owned producer, Semantic Rails 0.3.x
+or 0.4.x (`semantic-rails>=0.3,<0.5`):
 
 ```shell
 python -m pip install "sqlmesh-semantic-rails-contracts[export]"  # Python 3.11+
 ```
+
+Export each package with the engine line it is written for: engine 0.4 reads a
+new package format, and a 0.3 package does not load on it. The contract is
+format 1 on both lines, and `check` reads both.
 
 ## Generate and check
 
@@ -40,7 +45,7 @@ Use `--json` or the `report` command for the versioned
   "report_format_version": 1,
   "validator": {
     "name": "sqlmesh-semantic-rails-contracts",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "input": {
     "contract_format_version": 1,
@@ -110,6 +115,22 @@ Bindings may constrain:
 
 Short model names must resolve uniquely. Prefer fully qualified SQLMesh names.
 
+## Engine 0.3 and 0.4
+
+- In a 0.4 package a model's id is its file's name, and its `table:` names the
+  relation. `export` binds a model to the SQLMesh model named after its id
+  (with `--sqlmesh-model-prefix` and `--sqlmesh-model-suffix`), so pass
+  `--model-map orders=analytics.fct_orders` when they differ.
+- A 0.4 `relation` is schema-qualified, `required_by` entries read
+  `measure:revenue` or `key:customer`, and a column may have an empty
+  `required_by`. A 0.4 column carries `data_type` only when warehouse types are
+  read.
+- Engine 0.3.2 and later read column types from the package's local DuckDB
+  file by default. Engine 0.4 then drops each column that table lacks; `export`
+  keeps those columns, so `check` still fails on them. Pass
+  `--physical-types false` for an export that depends on the package files
+  alone, such as a committed contract that CI compares with a fresh export.
+
 ## Matrix mode
 
 Validate several projects or gateways:
@@ -127,20 +148,22 @@ minor release may add support for additive semantic fields. A new contract or
 binding major requires dual-read support before an engine starts emitting it.
 
 CI tests SQLMesh `0.235.2` exactly as the oldest supported release and the
-newest release allowed by the public specifier. While `compatibility.json`
-declares the engine `release_state` as `candidate`, export lanes build only the
-exact approved `engine_candidate_sha`. After that commit is tagged and
-published, maintainers change the state to `released`; required CI then
-resolves `semantic-rails>=0.3,<0.4` from PyPI with no source fallback. A
-scheduled engine-main canary is advisory; released engine artifacts remain
-authoritative.
+newest release allowed by the public specifier. Export lanes run once per
+engine line, at the exact release-test version `compatibility.json` pins for
+it: today `semantic-rails==0.3.8` and `semantic-rails==0.4.1`, on Python 3.11
+and 3.12. While a line's `release_state` is `candidate`, its lanes build only
+that line's exact approved `engine_candidate_sha`; maintainers change it to
+`released` once that commit is tagged and published, and required CI then
+installs the pin from PyPI with no source fallback. A scheduled engine-main
+canary is advisory; released engine artifacts remain authoritative.
 [`compatibility.json`](compatibility.json) records the released dependency and
 contract identities, and the immutable v1 baseline under
 [`compatibility/baseline/v1/`](compatibility/baseline/v1/) gates incompatible
 schema changes.
 
-The release workflow verifies the approved public engine tag and commit, builds
-the adapter wheel and sdist once, tests that exact wheel, publishes those same
+The release workflow verifies each engine line's public tag and commit, builds
+the adapter wheel and sdist once, tests that exact wheel against each line's
+engine wheel, publishes those same
 bytes, and verifies their PyPI SHA-256 digests before creating a GitHub Release.
 `release-provenance.json` records the exact adapter, engine, SQLMesh, schema,
 source, and artifact identities for each release.

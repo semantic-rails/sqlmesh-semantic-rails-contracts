@@ -1,11 +1,31 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
-- The `export` extra and the engine-backed CI lanes require
-  `semantic-rails>=0.3,<0.4` (engine 0.3.0).
+Not tagged yet. The contract stays format 1, binding version 1, and `check`
+reads the same payloads as before.
+
+- Supports Semantic Rails engine 0.3.x and 0.4.x side by side: the `export`
+  extra requires `semantic-rails>=0.3,<0.5`. Runtime checks still need no engine.
+- `compatibility.json` is manifest version 2: `engine.lines` declares each
+  supported line's range, exact release-test version (0.3.8 and 0.4.1), tag,
+  approved commit and `release_state`. CI runs the export lanes once per line
+  at its exact pin from PyPI, and the publish workflow tests the exact wheel
+  against each line's engine wheel. Release provenance is version 2 and lists
+  one engine wheel per line.
+- Engine fixtures live per line in `integration_tests/engine_0_3/` and
+  `integration_tests/engine_0_4/` (0.4 loads no 0.3 package); the script and
+  tests pick the installed engine's line.
+- When engine 0.4 reads warehouse types, it drops each column the table lacks.
+  `export` keeps those columns, typed where the warehouse has them, so `check`
+  still fails on a missing column. Engine 0.3 exports are unchanged.
+- `export --physical-types false` exports from the package files alone, so a
+  committed contract can be compared with a fresh export with or without a
+  warehouse.
+- Tests cover the 0.4 contract shape in `check`: schema-qualified relations,
+  untyped columns and an empty `required_by`.
 - The metric portability test exports an authored package
-  (`integration_tests/portable_customers`) checked against the engine corpus's
+  (now `integration_tests/engine_0_3/portable_customers`) checked against the engine corpus's
   package identity and metric IDs, instead of translating the corpus with the
   MetricFlow importer that engine 0.3.2 removes. The export fixture uses the
   package shapes engine 0.3.2 requires (list entity keys, one model per
@@ -13,6 +33,8 @@
   0.3.0 loads them too.
 
 ## 0.2.0
+
+Never published; its changes first ship in 0.3.0.
 
 - Consolidates SQLMesh-only validation and export into the adapter package;
   removes the unreleased `semantic_rails_contracts_core` implementation namespace.

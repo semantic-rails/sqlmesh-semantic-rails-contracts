@@ -5,7 +5,6 @@ export MAX_FORK_WORKERS="${MAX_FORK_WORKERS:-1}"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BASIC_DIR="${ROOT_DIR}/integration_tests/basic"
-FIXTURE_DIR="${ROOT_DIR}/integration_tests/semantic_rails_fixture"
 EXPORT_OUTPUT="${ROOT_DIR}/target/exported_sqlmesh_contract.yml"
 MATRIX_OUTPUT="${ROOT_DIR}/target/matrix_report.json"
 MATRIX_FAILURE_OUTPUT="${ROOT_DIR}/target/matrix_failure_report.json"
@@ -96,6 +95,14 @@ run_success "release metadata" "${PYTHON[@]}" "${ROOT_DIR}/scripts/verify_releas
 run_success "cli help" "${CLI[@]}" --help
 run_success "sqlmesh project info" "${SQLMESH[@]}" --paths "${BASIC_DIR}" info
 if [[ "${EXPORT_TESTS:-true}" == "true" ]]; then
+  # Engine 0.4 reads none of engine 0.3's package files, so each line has its own fixtures.
+  ENGINE_LINE="$("${PYTHON[@]}" -c 'from importlib.metadata import version; print(".".join(version("semantic-rails").split(".")[:2]))')"
+  FIXTURE_DIR="${ROOT_DIR}/integration_tests/engine_${ENGINE_LINE/./_}/semantic_rails_fixture"
+  if [[ ! -d "${FIXTURE_DIR}" ]]; then
+    echo "semantic-rails ${ENGINE_LINE} is not an engine line this package tests; see compatibility.json." >&2
+    exit 1
+  fi
+  echo "==> engine line ${ENGINE_LINE}: ${FIXTURE_DIR}"
   run_success "export Semantic Rails fixture" "${CLI[@]}" export "${FIXTURE_DIR}" --sqlmesh-model-prefix semantic_rails. --sqlmesh-kind FULL --owner analytics --tag semantic_rails --output "${EXPORT_OUTPUT}"
   grep -q "semantic_rails_contracts:" "${EXPORT_OUTPUT}"
   grep -q "contract_format_version: 1" "${EXPORT_OUTPUT}"

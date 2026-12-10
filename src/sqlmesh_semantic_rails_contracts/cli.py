@@ -60,6 +60,15 @@ def main(argv: list[str] | None = None) -> int:
     export.add_argument("--allow-extra-columns", default=True, type=parse_bool)
     export.add_argument("--require-owner", default=False, type=parse_bool)
     export.add_argument("--require-audits", default=False, type=parse_bool)
+    export.add_argument(
+        "--physical-types",
+        default=True,
+        type=parse_bool,
+        help=(
+            "Read column types from the package's local DuckDB file (default true). "
+            "false exports from the package files alone, the same with or without a warehouse"
+        ),
+    )
 
     args = parser.parse_args(argv)
 

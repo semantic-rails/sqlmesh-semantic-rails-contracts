@@ -6,6 +6,20 @@ Run the full local matrix against an engine checkout before opening a change:
 SEMANTIC_RAILS_ENGINE_PATH=../semantic-rails ./scripts/run_integration_tests.sh
 ```
 
+Run it once per supported engine line too, against the exact PyPI releases CI
+pins:
+
+```shell
+SEMANTIC_RAILS_ENGINE_SPEC=semantic-rails==0.3.8 ./scripts/run_integration_tests.sh
+SEMANTIC_RAILS_ENGINE_SPEC=semantic-rails==0.4.1 ./scripts/run_integration_tests.sh
+```
+
+Each engine line has its own fixtures under `integration_tests/engine_<line>/`,
+because engine 0.4 loads no 0.3 package. The script and tests pick the
+installed engine's line and fail for a line with no fixtures. Each line in
+`compatibility.json` `engine.lines` names its range, its newest tested release,
+that release's tag and commit, and its own `release_state`.
+
 The engine owns semantic contract fields and fingerprints. This adapter owns
 its Python package, native SQLMesh graph checks, and binding schema. The private
 `_contracts` module is an implementation detail of this adapter, not a shared
@@ -46,7 +60,7 @@ Do not commit generated SQLMesh state, db files, logs, target directories, or
 virtual environments.
 
 The optional engine-backed conformance lane exports the authored package in
-`integration_tests/portable_customers`, requires the package identity and metric
+`integration_tests/engine_<line>/portable_customers`, requires the package identity and metric
 IDs that the installed engine wheel's metric portability corpus expects, and
 checks the resulting validation binding against the native framework graph. Keep
 the corpus in the engine; do not copy it into this repository or add engine
