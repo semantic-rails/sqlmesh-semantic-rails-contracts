@@ -1,10 +1,17 @@
 # Contributing
 
-Run the full local matrix against an engine checkout before opening a change:
+Use uv for local verification. Run the checks relevant to your change.
+CI exercises the supported SQLMesh and Python combinations, including
+the runtime-only and engine-backed integration lanes.
+
+For local integration against the declared released engine range:
 
 ```shell
-SEMANTIC_RAILS_ENGINE_PATH=../semantic-rails ./scripts/run_integration_tests.sh
+SEMANTIC_RAILS_ENGINE_SPEC='semantic-rails>=0.3,<0.4' ./scripts/run_integration_tests.sh
 ```
+
+An explicitly selected source checkout may be used for paired development.
+Release qualification follows the recorded engine lifecycle and artifact.
 
 The engine owns semantic contract fields and fingerprints. This adapter owns
 its Python package, native SQLMesh graph checks, and binding schema. The private
@@ -32,8 +39,8 @@ Schema cannot express.
 Before proposing a release, run:
 
 ```shell
-python scripts/check_schema_compatibility.py
-python scripts/verify_release_metadata.py
+uv run --no-project --python 3.12 python scripts/check_schema_compatibility.py
+uv run --no-project --python 3.12 python scripts/verify_release_metadata.py
 ```
 
 An exact candidate commit is required once the adapter declares an engine
