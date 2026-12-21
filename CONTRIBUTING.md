@@ -14,7 +14,7 @@ To test both engine lines, run it once with each exact PyPI release CI pins:
 
 ```shell
 SEMANTIC_RAILS_ENGINE_SPEC=semantic-rails==0.3.8 ./scripts/run_integration_tests.sh
-SEMANTIC_RAILS_ENGINE_SPEC=semantic-rails==0.4.1 ./scripts/run_integration_tests.sh
+SEMANTIC_RAILS_ENGINE_SPEC=semantic-rails==0.4.2 ./scripts/run_integration_tests.sh
 ```
 
 Each engine line has its own fixtures under `integration_tests/engine_<line>/`,

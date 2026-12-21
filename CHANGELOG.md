@@ -8,7 +8,7 @@ reads the same payloads as before.
 - Supports Semantic Rails engine 0.3.x and 0.4.x side by side: the `export`
   extra requires `semantic-rails>=0.3,<0.5`. Runtime checks still need no engine.
 - `compatibility.json` is manifest version 2: `engine.lines` declares each
-  supported line's range, exact release-test version (0.3.8 and 0.4.1), tag,
+  supported line's range, exact release-test version (0.3.8 and 0.4.2), tag,
   approved commit and `release_state`. CI runs the export lanes once per line
   at its exact pin from PyPI, and the publish workflow tests the exact wheel
   against each line's engine wheel. Release provenance is version 2 and lists

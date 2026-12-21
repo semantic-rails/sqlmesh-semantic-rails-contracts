@@ -150,7 +150,7 @@ binding major requires dual-read support before an engine starts emitting it.
 CI tests SQLMesh `0.235.2` exactly as the oldest supported release and the
 newest release allowed by the public specifier. Export lanes run once per
 engine line, at the exact release-test version `compatibility.json` pins for
-it: today `semantic-rails==0.3.8` and `semantic-rails==0.4.1`, on Python 3.11
+it: today `semantic-rails==0.3.8` and `semantic-rails==0.4.2`, on Python 3.11
 and 3.12. While a line's `release_state` is `candidate`, its lanes build only
 that line's exact approved `engine_candidate_sha`; maintainers change it to
 `released` once that commit is tagged and published, and required CI then
