@@ -48,27 +48,34 @@ jobs:
           python -m venv .release-venv
           .release-venv/bin/python -m pip install --upgrade pip
           mkdir -p dependency-artifacts
-          .release-venv/bin/python -m pip download \
-            --only-binary=:all: \
-            --no-deps \
-            "semantic-rails==${ENGINE_VERSION}" \
-            --dest dependency-artifacts
+          # ENGINE_PINS holds one exact release-test version per supported engine line.
+          for ENGINE_PIN in ${ENGINE_PINS}; do
+            .release-venv/bin/python -m pip download \
+              --only-binary=:all: \
+              --no-deps \
+              "${ENGINE_PIN}" \
+              --dest dependency-artifacts
+          done
           .release-venv/bin/python -m pip install \
             dist/*.whl \
-            dependency-artifacts/*.whl \
             "sqlmesh==${SQLMESH_RELEASE_TEST_VERSION}" \
             "pytest>=8.0" \
             "ruff>=0.6" \
             "jsonschema>=4.26" \
             "twine>=5.1"
-      - name: Test the exact wheel
+      - name: Test the exact wheel against each engine line
         env:
           USE_ACTIVE_ENV: "true"
           EXPORT_TESTS: "true"
           SKIP_PACKAGE_BUILD: "true"
         run: |
           export PATH="${GITHUB_WORKSPACE}/.release-venv/bin:${PATH}"
-          ./scripts/run_integration_tests.sh
+          for ENGINE_PIN in ${ENGINE_PINS}; do
+            ENGINE_WHEEL="$(find dependency-artifacts -maxdepth 1 -name "semantic_rails-${ENGINE_PIN#semantic-rails==}-*.whl" -print -quit)"
+            test -n "${ENGINE_WHEEL}"
+            python -m pip install "${ENGINE_WHEEL}"
+            ./scripts/run_integration_tests.sh
+          done
           python -m twine check dist/*
       - name: Generate checksums and provenance
         run: >-

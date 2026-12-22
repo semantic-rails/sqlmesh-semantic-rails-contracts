@@ -44,35 +44,49 @@ def main(argv: list[str] | None = None) -> int:
     manifest_path = ROOT / "compatibility.json"
     compatibility = json.loads(manifest_path.read_text(encoding="utf-8"))
     adapter_version = str(compatibility["distribution"]["version"])
-    engine_version = str(compatibility["engine"]["version"])
+    engine_lines = compatibility["engine"]["lines"]
+    tested_engines = {str(row["release_test_version"]) for row in engine_lines}
     sqlmesh_version = str(compatibility["sqlmesh"]["release_test_version"])
     if version("sqlmesh-semantic-rails-contracts") != adapter_version:
         raise SystemExit("Installed adapter does not match compatibility.json.")
-    if version("semantic-rails") != engine_version:
-        raise SystemExit("Installed engine does not match compatibility.json.")
+    if version("semantic-rails") not in tested_engines:
+        raise SystemExit("Installed engine is not a compatibility.json release-test version.")
     if version("sqlmesh") != sqlmesh_version:
         raise SystemExit("Installed SQLMesh does not match compatibility.json release_test_version.")
     if args.tag != f"v{adapter_version}":
         raise SystemExit("Release tag does not match the installed adapter version.")
     if SHA_RE.fullmatch(args.git_sha) is None:
         raise SystemExit("--git-sha must be the exact 40-character adapter commit.")
-    engine_candidate_sha = compatibility["engine"].get("engine_candidate_sha")
-    if not isinstance(engine_candidate_sha, str) or SHA_RE.fullmatch(engine_candidate_sha) is None:
-        raise SystemExit("compatibility.json must contain the exact engine candidate commit.")
+    for row in engine_lines:
+        candidate_sha = row.get("engine_candidate_sha")
+        if not isinstance(candidate_sha, str) or SHA_RE.fullmatch(candidate_sha) is None:
+            raise SystemExit("compatibility.json must contain each engine line's exact candidate commit.")
 
     adapter_wheels = sorted(args.dist_dir.glob("*.whl"))
     adapter_sdists = sorted(args.dist_dir.glob("*.tar.gz"))
     distributions = [*adapter_wheels, *adapter_sdists]
-    engine_wheels = sorted(args.engine_wheel_dir.glob("semantic_rails-*.whl"))
-    if len(adapter_wheels) != 1 or len(adapter_sdists) != 1 or len(engine_wheels) != 1:
-        raise SystemExit("Expected one adapter wheel, one adapter sdist, and one exact engine wheel.")
+    if len(adapter_wheels) != 1 or len(adapter_sdists) != 1:
+        raise SystemExit("Expected one adapter wheel and one adapter sdist.")
     adapter_stem = f"sqlmesh_semantic_rails_contracts-{adapter_version}"
     if not adapter_wheels[0].name.startswith(f"{adapter_stem}-"):
         raise SystemExit("Adapter wheel filename does not match compatibility.json.")
     if adapter_sdists[0].name != f"{adapter_stem}.tar.gz":
         raise SystemExit("Adapter sdist filename does not match compatibility.json.")
-    if not engine_wheels[0].name.startswith(f"semantic_rails-{engine_version}-"):
-        raise SystemExit("Engine wheel filename does not match compatibility.json.")
+    engine_candidates = []
+    for row in engine_lines:
+        wheels = sorted(args.engine_wheel_dir.glob(f"semantic_rails-{row['release_test_version']}-*.whl"))
+        if len(wheels) != 1:
+            raise SystemExit(f"Expected one exact semantic-rails {row['release_test_version']} wheel.")
+        engine_candidates.append(
+            {
+                "distribution": compatibility["engine"]["name"],
+                "line": row["line"],
+                "version": row["release_test_version"],
+                "tag": row["tag"],
+                "source_commit": row["engine_candidate_sha"],
+                "wheel": artifact(wheels[0]),
+            }
+        )
 
     schemas = []
     for path in sorted((ROOT / "schemas").glob("*.json")):
@@ -85,24 +99,18 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     provenance = {
-        "provenance_format_version": 1,
+        "provenance_format_version": 2,
         "release": {
             "distribution": compatibility["distribution"]["name"],
             "version": adapter_version,
             "tag": args.tag,
             "source_commit": args.git_sha,
         },
-        "engine_candidate": {
-            "distribution": compatibility["engine"]["name"],
-            "version": engine_version,
-            "tag": compatibility["engine"]["tag"],
-            "source_commit": engine_candidate_sha,
-            "wheel": artifact(engine_wheels[0]),
-        },
+        "engine_candidates": engine_candidates,
         "resolved_test_environment": {
             "python": platform.python_version(),
             "sqlmesh": version("sqlmesh"),
-            "semantic-rails": version("semantic-rails"),
+            "semantic-rails": sorted(tested_engines),
             "sqlmesh-semantic-rails-contracts": version("sqlmesh-semantic-rails-contracts"),
         },
         "artifacts": [artifact(path) for path in distributions],

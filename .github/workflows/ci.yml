@@ -19,10 +19,7 @@ jobs:
     name: Contract and release metadata
     runs-on: ubuntu-latest
     outputs:
-      engine_release_state: ${{ steps.compatibility.outputs.engine_release_state }}
-      engine_candidate_sha: ${{ steps.compatibility.outputs.engine_candidate_sha }}
-      engine_minimum_spec: ${{ steps.compatibility.outputs.engine_minimum_spec }}
-      engine_compatible_spec: ${{ steps.compatibility.outputs.engine_compatible_spec }}
+      engine_lines: ${{ steps.compatibility.outputs.engine_lines }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -36,49 +33,65 @@ jobs:
           python scripts/check_schema_compatibility.py
 
   integration:
-    name: SQLMesh ${{ matrix.line }} (py${{ matrix.python-version }})
+    name: SQLMesh ${{ matrix.line }} (py${{ matrix.python-version }}) / ${{ matrix.engine-line == 'none' && 'no engine' || format('{0} engine {1}', fromJSON(needs.metadata.outputs.engine_lines)[matrix.engine-line].release_state, fromJSON(needs.metadata.outputs.engine_lines)[matrix.engine-line].pin) }}
     needs: metadata
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        # Each engine line runs at the exact release-test version compatibility.json pins.
         include:
           - line: minimum
             python-version: "3.10"
             sqlmesh-spec: "sqlmesh==0.235.2"
             export-tests: "false"
-            engine-selection: "none"
+            engine-line: "none"
           - line: current
             python-version: "3.11"
             sqlmesh-spec: "sqlmesh>=0.235.2,<1.0"
             export-tests: "true"
-            engine-selection: "compatible"
+            engine-line: "0.3"
           - line: newest
             python-version: "3.12"
             sqlmesh-spec: "sqlmesh>=0.235.2,<1.0"
             export-tests: "true"
-            engine-selection: "compatible"
+            engine-line: "0.3"
+          - line: current
+            python-version: "3.11"
+            sqlmesh-spec: "sqlmesh>=0.235.2,<1.0"
+            export-tests: "true"
+            engine-line: "0.4"
+          - line: newest
+            python-version: "3.12"
+            sqlmesh-spec: "sqlmesh>=0.235.2,<1.0"
+            export-tests: "true"
+            engine-line: "0.4"
+    env:
+      ENGINE_RELEASE_STATE: ${{ fromJSON(needs.metadata.outputs.engine_lines)[matrix.engine-line].release_state || 'none' }}
+      ENGINE_PIN: ${{ fromJSON(needs.metadata.outputs.engine_lines)[matrix.engine-line].pin || '' }}
+      ENGINE_CANDIDATE_SHA: ${{ fromJSON(needs.metadata.outputs.engine_lines)[matrix.engine-line].candidate_sha || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Require a declared engine line
+        if: matrix.engine-line != 'none'
+        run: test -n "${ENGINE_PIN}"
       - name: Check out the exact approved engine candidate
-        if: matrix.engine-selection != 'none' && needs.metadata.outputs.engine_release_state == 'candidate'
+        if: env.ENGINE_RELEASE_STATE == 'candidate'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: semantic-rails/semantic-rails
-          ref: ${{ needs.metadata.outputs.engine_candidate_sha }}
+          ref: ${{ env.ENGINE_CANDIDATE_SHA }}
           path: .contract-engine
       - name: Verify the exact approved engine candidate
-        if: matrix.engine-selection != 'none' && needs.metadata.outputs.engine_release_state == 'candidate'
-        env:
-          EXPECTED_SHA: ${{ needs.metadata.outputs.engine_candidate_sha }}
+        if: env.ENGINE_RELEASE_STATE == 'candidate'
         run: |
           RESOLVED_SHA="$(git -C .contract-engine rev-parse HEAD)"
           test "$(git -C .contract-engine status --porcelain)" = ""
-          if [[ "${RESOLVED_SHA}" != "${EXPECTED_SHA}" ]]; then
-            echo "Resolved engine checkout ${RESOLVED_SHA} does not match ${EXPECTED_SHA}." >&2
+          if [[ "${RESOLVED_SHA}" != "${ENGINE_CANDIDATE_SHA}" ]]; then
+            echo "Resolved engine checkout ${RESOLVED_SHA} does not match ${ENGINE_CANDIDATE_SHA}." >&2
             exit 1
           fi
       - name: Install uv
@@ -86,23 +99,19 @@ jobs:
         with:
           enable-cache: false
       - name: Build the exact approved engine candidate
-        if: matrix.engine-selection != 'none' && needs.metadata.outputs.engine_release_state == 'candidate'
-        env:
-          EXPECTED_SPEC: ${{ needs.metadata.outputs.engine_minimum_spec }}
+        if: env.ENGINE_RELEASE_STATE == 'candidate'
         run: |
           uv build --wheel --out-dir .engine-dist .contract-engine
           ENGINE_WHEEL="$(find .engine-dist -maxdepth 1 -name 'semantic_rails-*.whl' -print -quit)"
           test -n "${ENGINE_WHEEL}"
           ENGINE_WHEEL="${GITHUB_WORKSPACE}/${ENGINE_WHEEL}"
           uv run --no-project --with "${ENGINE_WHEEL}" python -c \
-            'from importlib.metadata import version; import os; assert "semantic-rails==" + version("semantic-rails") == os.environ["EXPECTED_SPEC"]'
+            'from importlib.metadata import version; import os; assert "semantic-rails==" + version("semantic-rails") == os.environ["ENGINE_PIN"]'
           echo "SEMANTIC_RAILS_ENGINE_SPEC=${ENGINE_WHEEL}" >> "${GITHUB_ENV}"
           sha256sum "${ENGINE_WHEEL}" >> "${GITHUB_STEP_SUMMARY}"
       - name: Select the released engine artifact
-        if: matrix.engine-selection != 'none' && needs.metadata.outputs.engine_release_state == 'released'
-        env:
-          ENGINE_SPEC: ${{ needs.metadata.outputs.engine_compatible_spec }}
-        run: echo "SEMANTIC_RAILS_ENGINE_SPEC=${ENGINE_SPEC}" >> "${GITHUB_ENV}"
+        if: env.ENGINE_RELEASE_STATE == 'released'
+        run: echo "SEMANTIC_RAILS_ENGINE_SPEC=${ENGINE_PIN}" >> "${GITHUB_ENV}"
       - name: Run integration tests
         env:
           SQLMESH_SPEC: ${{ matrix.sqlmesh-spec }}

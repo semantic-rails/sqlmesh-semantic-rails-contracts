@@ -1,0 +1,4 @@
+table: orders
+keys:
+  order_id: primary order
+  customer_id: foreign customer

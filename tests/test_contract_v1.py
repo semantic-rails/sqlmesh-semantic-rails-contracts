@@ -4,6 +4,7 @@ import json
 import os
 from copy import deepcopy
 from importlib import resources
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import jsonschema
@@ -21,6 +22,18 @@ ROOT = Path(__file__).resolve().parent.parent
 def _spec(name: str = "semantic_rails_contract.yml") -> dict:
     payload = yaml.safe_load((ROOT / "integration_tests" / "basic" / name).read_text())
     return dict(payload["semantic_rails_contracts"])
+
+
+def _engine_fixtures() -> Path:
+    """The installed engine line's fixtures: engine 0.4 loads no 0.3 package."""
+    try:
+        engine_version = version("semantic-rails")
+    except PackageNotFoundError:
+        pytest.skip("The optional semantic-rails producer is not installed")
+    line = "_".join(engine_version.split(".")[:2])
+    fixtures = ROOT / "integration_tests" / f"engine_{line}"
+    assert fixtures.is_dir(), f"semantic-rails {engine_version} is not an engine line this package tests"
+    return fixtures
 
 
 def _engine_contract_text(name: str) -> str:
@@ -313,7 +326,7 @@ def test_engine_export_contains_only_physical_source_columns() -> None:
     )
 
     try:
-        payload = export_semantic_contract(ROOT / "integration_tests" / "semantic_rails_fixture")
+        payload = export_semantic_contract(_engine_fixtures() / "semantic_rails_fixture")
     except SemanticRailsProducerUnavailable:
         pytest.skip("The optional semantic-rails producer is not installed")
     resources = {
@@ -342,7 +355,7 @@ def test_export_selects_matching_packages_and_rejects_missing_models(monkeypatch
     unselected["package_id"] = "unselected_package"
     unselected["resources"] = [{"semantic_model_id": "other", "columns": []}]
     neutral["semantic"]["packages"].append(unselected)
-    monkeypatch.setattr(exporter, "export_semantic_contract", lambda _: deepcopy(neutral))
+    monkeypatch.setattr(exporter, "export_semantic_contract", lambda _, **__: deepcopy(neutral))
 
     assert cli.main(["export", ".", "--include-model", "customers"]) == 0
     payload = yaml.safe_load(capsys.readouterr().out)["semantic_rails_contracts"]
@@ -360,7 +373,7 @@ def test_engine_metric_corpus_reaches_native_sqlmesh_graph(tmp_path) -> None:
 
     # Natively authored package for the engine corpus; the engine owns the
     # corpus identity and expected metric IDs.
-    package_dir = ROOT / "integration_tests" / "portable_customers"
+    package_dir = _engine_fixtures() / "portable_customers"
     corpus = engine.load_contract_fixture("metric_portability.v1.json")
     portable = engine.export_metric_portability(package_dir)
     assert (portable["package"]["id"], portable["package"]["namespace"]) == (corpus["package_id"], corpus["namespace"])
@@ -379,3 +392,81 @@ def test_engine_metric_corpus_reaches_native_sqlmesh_graph(tmp_path) -> None:
     rejected = check_project(project_dir=ROOT / "integration_tests/basic", contract=bound)
     assert not rejected["ok"]
     assert "SQLMESH_COLUMN_MISSING" in {row["code"] for row in rejected["issues"]}
+
+
+def test_engine_0_4_contract_shape_checks_natively() -> None:
+    # Engine 0.4 qualifies relations, leaves untyped columns without data_type,
+    # and may list a column no definition names (required_by: []).
+    spec = _spec()
+    for resource in spec["semantic"]["packages"][0]["resources"]:
+        resource["relation"] = f"semantic_rails.{resource['semantic_model_id']}"
+        for column in resource["columns"]:
+            column.pop("data_type")
+    spec["semantic"]["packages"][0]["resources"][0]["columns"][1]["required_by"] = []
+    _local_composed_validator().validate(spec)
+    report = check_project(project_dir=ROOT / "integration_tests" / "basic", contract=spec)
+    assert report["ok"], report["issues"]
+
+    spec["semantic"]["packages"][0]["resources"][0]["columns"].append(
+        {"name": "missing_engine_0_4_column", "required_by": []}
+    )
+    rejected = check_project(project_dir=ROOT / "integration_tests" / "basic", contract=spec)
+    assert {row["code"] for row in rejected["issues"]} == {"SQLMESH_COLUMN_MISSING"}
+
+
+def test_export_keeps_columns_the_warehouse_lacks() -> None:
+    from sqlmesh_semantic_rails_contracts.exporter import export_semantic_contract
+
+    calls: list[bool] = []
+
+    def engine_export(path, *, physical_types=True):
+        calls.append(physical_types)
+        columns = [
+            {"name": "customer_id", "required_by": ["key:customer"]},
+            {"name": "customer_name", "required_by": ["attribute:customer.customer_name"]},
+        ]
+        if physical_types:  # engine 0.4: typed, and customer_name, which the table lacks, is gone
+            columns = [{"name": "customer_id", "data_type": "integer", "required_by": ["key:customer"]}]
+        resource = {"semantic_model_id": "customers", "columns": columns}
+        return {"contract_format_version": 1, "semantic": {"packages": [{"package_id": "p", "resources": [resource]}]}}
+
+    def columns(payload):
+        return payload["semantic"]["packages"][0]["resources"][0]["columns"]
+
+    assert columns(export_semantic_contract(".", engine_export=engine_export)) == [
+        {"name": "customer_id", "data_type": "integer", "required_by": ["key:customer"]},
+        {"name": "customer_name", "required_by": ["attribute:customer.customer_name"]},
+    ]
+    assert calls == [False, True]
+    calls.clear()
+    untyped = columns(export_semantic_contract(".", physical_types=False, engine_export=engine_export))
+    assert calls == [False]
+    assert all("data_type" not in column for column in untyped)
+    # Engine 0.3.0 and 0.3.1 take no physical_types: one call, as before.
+    assert export_semantic_contract(".", engine_export=lambda path: engine_export(path))["contract_format_version"] == 1
+
+
+def test_engine_0_4_warehouse_types_never_drop_a_contract_column(tmp_path, monkeypatch) -> None:
+    if _engine_fixtures().name != "engine_0_4":
+        pytest.skip("Only engine 0.4 drops a column the warehouse lacks")
+    import duckdb
+    from semantic_rails.contracts import export_semantic_contract as engine_export
+
+    from sqlmesh_semantic_rails_contracts.exporter import export_semantic_contract
+
+    fixture = _engine_fixtures() / "semantic_rails_fixture"
+    database = tmp_path / "fixture.duckdb"
+    with duckdb.connect(str(database)) as connection:
+        connection.execute("CREATE SCHEMA semantic_rails")
+        connection.execute("CREATE TABLE semantic_rails.customers (customer_id INTEGER)")
+    monkeypatch.setenv("SEMANTIC_RAILS_FIXTURE_DUCKDB", str(database))
+
+    def customers(payload):
+        rows = {r["semantic_model_id"]: r for p in payload["semantic"]["packages"] for r in p["resources"]}
+        return [(column["name"], column.get("data_type")) for column in rows["customers"]["columns"]]
+
+    # The engine alone drops customer_name, which this warehouse lacks.
+    assert customers(engine_export(fixture)) == [("customer_id", "integer")]
+    assert customers(export_semantic_contract(fixture)) == [("customer_id", "integer"), ("customer_name", None)]
+    untyped = customers(export_semantic_contract(fixture, physical_types=False))
+    assert untyped == [("customer_id", None), ("customer_name", None)]

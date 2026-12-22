@@ -1,0 +1,5 @@
+package: semantic_fixture
+warehouse: duckdb
+schema: semantic_rails
+# Unset outside the export test that sets it: the export then reads no warehouse.
+connection: {path_env: SEMANTIC_RAILS_FIXTURE_DUCKDB}

@@ -4,14 +4,28 @@ Use uv for local verification. Run the checks relevant to your change.
 CI exercises the supported SQLMesh and Python combinations, including
 the runtime-only and engine-backed integration lanes.
 
-For local integration against the declared released engine range:
+For local integration against the newest release in the declared engine range:
 
 ```shell
-SEMANTIC_RAILS_ENGINE_SPEC='semantic-rails>=0.3,<0.4' ./scripts/run_integration_tests.sh
+SEMANTIC_RAILS_ENGINE_SPEC='semantic-rails>=0.3,<0.5' ./scripts/run_integration_tests.sh
 ```
 
+To test both engine lines, run it once with each exact PyPI release CI pins:
+
+```shell
+SEMANTIC_RAILS_ENGINE_SPEC=semantic-rails==0.3.8 ./scripts/run_integration_tests.sh
+SEMANTIC_RAILS_ENGINE_SPEC=semantic-rails==0.4.2 ./scripts/run_integration_tests.sh
+```
+
+Each engine line has its own fixtures under `integration_tests/engine_<line>/`,
+because engine 0.4 loads no 0.3 package. The script and tests pick the
+installed engine's line and fail for a line with no fixtures. Each line in
+`compatibility.json` `engine.lines` names its range, its newest tested release,
+that release's tag and commit, and its own `release_state`.
+
 An explicitly selected source checkout may be used for paired development.
-Release qualification follows the recorded engine lifecycle and artifact.
+Release qualification follows each line's recorded engine lifecycle and
+artifact.
 
 The engine owns semantic contract fields and fingerprints. This adapter owns
 its Python package, native SQLMesh graph checks, and binding schema. The private
@@ -44,17 +58,17 @@ uv run --no-project --python 3.12 python scripts/verify_release_metadata.py
 ```
 
 An exact candidate commit is required once the adapter declares an engine
-lifecycle state. Required CI uses `engine.release_state`: `candidate` builds the
-exact approved commit, while `released` requires the declared PyPI specifier
-without a source fallback. An adapter release requires `released` and a public
-engine tag that dereferences to the recorded commit.
+lifecycle state. Required CI uses each engine line's `release_state`: `candidate`
+builds the exact approved commit, while `released` requires that line's exact
+PyPI pin without a source fallback. An adapter release requires every line to be
+`released`, with a public engine tag that dereferences to the recorded commit.
 
 Do not commit generated SQLMesh state, db files, logs, target directories, or
 virtual environments.
 
 The optional engine-backed conformance lane exports the authored package in
-`integration_tests/portable_customers`, requires the package identity and metric
-IDs that the installed engine wheel's metric portability corpus expects, and
-checks the resulting validation binding against the native framework graph. Keep
-the corpus in the engine; do not copy it into this repository or add engine
-imports to native runtime validation.
+`integration_tests/engine_<line>/portable_customers`, requires the package
+identity and metric IDs that the installed engine wheel's metric portability
+corpus expects, and checks the resulting validation binding against the native
+framework graph. Keep the corpus in the engine; do not copy it into this
+repository or add engine imports to native runtime validation.
