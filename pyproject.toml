@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sqlmesh-semantic-rails-contracts"
-version = "0.2.0"
+version = "0.3.0"
 description = "SQLMesh contract checks for Semantic Rails packages"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -37,7 +37,7 @@ Issues = "https://github.com/semantic-rails/sqlmesh-semantic-rails-contracts/iss
 
 [project.optional-dependencies]
 export = [
-  "semantic-rails>=0.3,<0.4; python_version >= '3.11'"
+  "semantic-rails>=0.3,<0.5; python_version >= '3.11'"
 ]
 dev = [
   "pytest>=8.0",

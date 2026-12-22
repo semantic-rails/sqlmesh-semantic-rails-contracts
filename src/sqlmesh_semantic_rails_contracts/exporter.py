@@ -2,30 +2,85 @@
 
 from __future__ import annotations
 
+import inspect
 from argparse import Namespace
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 from . import __version__
 
+SUPPORTED_ENGINES = "semantic-rails>=0.3,<0.5"
+
 
 class SemanticRailsProducerUnavailable(RuntimeError):
     """Raised when the optional engine export surface is not installed."""
 
 
-def export_semantic_contract(package_path: str | Path) -> dict[str, Any]:
+def _accepts_physical_types(engine_export: Callable[..., Any]) -> bool:
     try:
-        from semantic_rails.contracts import export_semantic_contract as engine_export
-    except (ImportError, ModuleNotFoundError) as exc:
-        raise SemanticRailsProducerUnavailable(
-            "Contract export requires semantic-rails>=0.3,<0.4. "
-            "Install sqlmesh-semantic-rails-contracts[export], or generate the "
-            "neutral semantic contract with the semantic-rails CLI."
-        ) from exc
+        return "physical_types" in inspect.signature(engine_export).parameters
+    except (TypeError, ValueError):
+        return False
 
-    payload = engine_export(Path(package_path).expanduser().resolve())
+
+def _keep_every_column(untyped: Any, typed: Any) -> Any:
+    """The typed export, plus each column the warehouse lacked, in the untyped export's order.
+
+    Engine 0.4 drops a column its table lacks when it reads warehouse types. A
+    contract must keep it, so the check fails on it instead of forgetting it.
+    Engine 0.3 never drops one, so its typed export comes back unchanged.
+    """
+    if not isinstance(untyped, Mapping) or not isinstance(typed, Mapping):
+        return typed
+    try:
+        typed_resources = {
+            (package["package_id"], resource["semantic_model_id"]): resource
+            for package in typed["semantic"]["packages"]
+            for resource in package["resources"]
+        }
+        for package in untyped["semantic"]["packages"]:
+            for resource in package["resources"]:
+                found = typed_resources.get((package["package_id"], resource["semantic_model_id"]), {})
+                typed_columns = {column["name"]: column for column in found.get("columns", [])}
+                resource["columns"] = [typed_columns.get(column["name"], column) for column in resource["columns"]]
+    except (KeyError, TypeError):
+        return typed
+    return untyped
+
+
+def export_semantic_contract(
+    package_path: str | Path,
+    *,
+    physical_types: bool = True,
+    engine_export: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """The engine's semantic contract for one package.
+
+    With ``physical_types`` (the engines' own default), column types come from
+    the package's local DuckDB file where it has the column. Without it, the
+    export reads the package files alone. Either way every column the package
+    needs stays in the contract.
+    """
+    if engine_export is None:
+        try:
+            from semantic_rails.contracts import export_semantic_contract as engine_export
+        except (ImportError, ModuleNotFoundError) as exc:
+            raise SemanticRailsProducerUnavailable(
+                f"Contract export requires {SUPPORTED_ENGINES}. "
+                "Install sqlmesh-semantic-rails-contracts[export], or generate the "
+                "neutral semantic contract with the semantic-rails CLI."
+            ) from exc
+
+    path = Path(package_path).expanduser().resolve()
+    if not _accepts_physical_types(engine_export):
+        payload = engine_export(path)
+    elif physical_types:
+        untyped = engine_export(path, physical_types=False)
+        payload = _keep_every_column(untyped, engine_export(path, physical_types=True))
+    else:
+        payload = engine_export(path, physical_types=False)
     if not isinstance(payload, Mapping):
         raise RuntimeError("Semantic Rails contract producer returned a non-mapping payload.")
     root = payload.get("semantic_rails_contracts", payload)
@@ -87,7 +142,7 @@ def _binding_resource(
 
 def build_sqlmesh_contract(args: Namespace) -> dict[str, Any]:
     root = Path(args.semantic_package).resolve()
-    contract = export_semantic_contract(root)
+    contract = export_semantic_contract(root, physical_types=getattr(args, "physical_types", True))
     semantic = deepcopy(dict(contract["semantic"]))
     semantic_packages = semantic.get("packages")
     if not isinstance(semantic_packages, list) or not semantic_packages:
