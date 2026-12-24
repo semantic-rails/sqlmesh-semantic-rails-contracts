@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from copy import deepcopy
 from importlib import resources
 from importlib.metadata import PackageNotFoundError, version
@@ -412,6 +413,59 @@ def test_engine_0_4_contract_shape_checks_natively() -> None:
     )
     rejected = check_project(project_dir=ROOT / "integration_tests" / "basic", contract=spec)
     assert {row["code"] for row in rejected["issues"]} == {"SQLMESH_COLUMN_MISSING"}
+
+
+def _customers_project(tmp_path: Path, old: str, new: str) -> Path:
+    """A copy of the basic project with one edit to its customers model."""
+    project = tmp_path / "basic"
+    shutil.copytree(
+        ROOT / "integration_tests" / "basic", project, ignore=shutil.ignore_patterns("target", ".cache", "logs")
+    )
+    model = project / "models" / "customers.sql"
+    text = model.read_text()
+    assert old in text
+    model.write_text(text.replace(old, new))
+    return project
+
+
+NAME_COLUMN = "  CAST('Ada Lovelace' AS TEXT) AS customer_name,\n"
+QUERY = "SELECT\n  CAST(1 AS INTEGER) AS customer_id,\n" + NAME_COLUMN + "  CAST('active' AS TEXT) AS customer_status"
+
+
+def test_declared_column_the_query_no_longer_returns_is_missing(tmp_path) -> None:
+    report = check_project(project_dir=_customers_project(tmp_path, NAME_COLUMN, ""), contract=_spec())
+    assert [(row["code"], row["semantic_model_id"]) for row in report["issues"]] == [
+        ("SQLMESH_COLUMN_MISSING", "customers")
+    ]
+    assert "customer_name" in report["issues"][0]["message"]
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("AS customer_name", "AS CUSTOMER_NAME"),
+        (QUERY, "SELECT * FROM raw.unlisted"),
+        ("'active' AS TEXT) AS customer_status", "'active' AS TEXT) AS customer_status, 1 + 1"),
+    ],
+    ids=["letter-case", "star", "unnamed-output"],
+)
+def test_declared_columns_stay_when_the_query_is_unclear_or_agrees(tmp_path, old: str, new: str) -> None:
+    report = check_project(project_dir=_customers_project(tmp_path, old, new), contract=_spec())
+    assert report["ok"], report["issues"]
+
+
+def test_managed_columns_are_not_missing_from_the_query(tmp_path) -> None:
+    project = _customers_project(tmp_path, "kind FULL", "kind SCD_TYPE_2_BY_COLUMN (unique_key customer_id, columns *)")
+    model = project / "models" / "customers.sql"
+    model.write_text(
+        model.read_text().replace("status TEXT\n", "status TEXT, valid_from TIMESTAMP, valid_to TIMESTAMP\n")
+    )
+    spec = _spec()
+    del spec["binding"]["packages"][0]["resources"][0]["sqlmesh_kind"]
+    columns = spec["semantic"]["packages"][0]["resources"][0]["columns"]
+    columns += [{"name": name, "required_by": []} for name in ("valid_from", "valid_to")]
+    report = check_project(project_dir=project, contract=spec)
+    assert report["ok"], report["issues"]
 
 
 def test_export_keeps_columns_the_warehouse_lacks() -> None:

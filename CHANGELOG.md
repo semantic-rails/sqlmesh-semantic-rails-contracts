@@ -22,6 +22,10 @@ reads the same payloads as before.
 - `export --physical-types false` exports from the package files alone, so a
   committed contract can be compared with a fresh export with or without a
   warehouse.
+- `check` compares the columns a `MODEL` block declares with the query's own
+  output. A declared column that the query no longer returns now fails with
+  `SQLMESH_COLUMN_MISSING`. It needs no warehouse. Declared columns stay as they
+  are for Python models and for a query with a star or an unnamed output.
 - Tests cover the 0.4 contract shape in `check`: schema-qualified relations,
   untyped columns and an empty `required_by`.
 - The metric portability test exports an authored package
