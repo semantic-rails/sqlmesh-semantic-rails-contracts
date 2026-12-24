@@ -37,6 +37,14 @@ semantic-rails-sqlmesh-contracts check \
   --contract-file semantic_rails_contract.yml
 ```
 
+`export` binds each semantic model to the SQLMesh model with the same name. For
+a 0.4 package whose `orders.yml` reads `table: fct_orders`, add
+`--model-map orders=analytics.fct_orders`.
+
+In CI, run `check` on every change to the SQLMesh project: it exits non-zero on
+an error, but it builds nothing and runs no audits, so keep your `sqlmesh plan`
+and audits. `report` always exits zero.
+
 Use `--json` or the `report` command for the versioned
 `ValidationReportV1` envelope:
 
@@ -113,6 +121,12 @@ Bindings may constrain:
 - catalog, schema, identifier, and relation name
 - severity, type checking, and extra-column policy
 
+When the contract's `relation` is schema-qualified (engine 0.4 always writes it
+so), its table name must match the table the bound model builds, or `check`
+fails with `SQLMESH_RELATION_MISMATCH`. Case, quotes, schema and catalog are
+ignored. A `sqlmesh_identifier` or `sqlmesh_relation_name` in the binding is
+checked instead, for example when a model name carries a suffix.
+
 Short model names must resolve uniquely. Prefer fully qualified SQLMesh names.
 
 ## Engine 0.3 and 0.4
@@ -170,6 +184,19 @@ source, and artifact identities for each release.
 
 ## Scope
 
-This package validates SQLMesh metadata and physical columns against a
-versioned Semantic Rails snapshot. It does not prove SQL equivalence and does
-not replace SQLMesh plans or audits.
+This package validates SQLMesh metadata and model columns against a versioned
+Semantic Rails snapshot. It reads the SQLMesh project, not the data. It does not
+see:
+
+- a changed column type, unless you export with `--type-check compatible` or
+  `exact` and the contract carries types. `compatible` still accepts a change
+  within a type family, such as another decimal scale
+- a moved schema or catalog, unless the binding sets `sqlmesh_schema` or
+  `sqlmesh_catalog`; only the table name is compared by default
+- a column that a Python model, or a query with a star or an unnamed output,
+  no longer returns while the `MODEL` block still declares it
+- a change in the rows: another grain, duplicate keys, new nulls, another join,
+  filter, unit, currency or time zone, or renamed category values. Use SQLMesh
+  audits and tests for these
+
+It does not prove SQL equivalence and does not replace SQLMesh plans or audits.
