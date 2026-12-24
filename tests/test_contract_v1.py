@@ -368,6 +368,69 @@ def test_export_selects_matching_packages_and_rejects_missing_models(monkeypatch
         cli.main(["export", ".", "--include-model", "absent"])
 
 
+def test_export_check_reports_a_contract_that_no_longer_fits_the_package(tmp_path, monkeypatch, capsys) -> None:
+    from sqlmesh_semantic_rails_contracts import cli, exporter
+
+    package = _spec()
+    package.pop("binding")
+    exported_with: list[bool] = []
+
+    def export(_, *, physical_types=True):
+        exported_with.append(physical_types)
+        return deepcopy(package)
+
+    monkeypatch.setattr(exporter, "export_semantic_contract", export)
+    path = tmp_path / "contract.yml"
+    assert cli.main(["export", ".", "--output", str(path)]) == 0
+    exported_with.clear()
+
+    def check(*extra: str) -> list[str]:
+        before = path.read_bytes()
+        try:
+            assert cli.main(["export", ".", "--check", str(path), *extra]) == 0
+            return []
+        except SystemExit as stop:
+            *lines, advice = str(stop.code).splitlines()
+            assert advice == "Export the contract again and commit it."
+            return lines
+        finally:
+            assert path.read_bytes() == before
+
+    assert check() == []
+    assert exported_with == [False]
+
+    rows = package["semantic"]["packages"][0]
+    rows["semantic_hash"] = "sha256:" + "0" * 64
+    package["semantic"]["producer"]["version"] = "9.9.9"
+    rows["resources"][0]["columns"][0].pop("data_type")
+    rows["resources"][0]["columns"][0].update(name="CUSTOMER_ID", required_by=["reworded"])
+    path.write_text("# A comment.\n" + path.read_text())
+    assert check() == []
+
+    orders = rows["resources"][1]
+    orders["columns"].append({"name": "shipping_usd", "required_by": []})
+    added = "CONTRACT_OUT_OF_DATE orders: the package reads column shipping_usd, the contract doesn't have it"
+    assert check() == [added]
+    assert check("--include-model", "customers") == []
+    orders["columns"] = [{"name": "order_id", "required_by": []}]
+    orders["relation"] = "main.fct_orders"
+    assert check() == [
+        "CONTRACT_OUT_OF_DATE orders: the package reads table main.fct_orders, the contract has none",
+        "CONTRACT_OUT_OF_DATE orders: the contract has column customer_id, the package doesn't read it",
+    ]
+    rows["resources"][1]["semantic_model_id"] = "sales"
+    assert check() == [
+        "CONTRACT_OUT_OF_DATE orders: the contract has this model, the package doesn't have it",
+        "CONTRACT_OUT_OF_DATE sales: the package has this model, the contract doesn't have it",
+    ]
+    rows["package_id"] = "renamed"
+    assert check() == ["CONTRACT_OUT_OF_DATE renamed: the contract doesn't have this package"]
+
+    path.write_text("packages: []\n")
+    with pytest.raises(SystemExit, match="holds no readable composed Semantic Rails contract"):
+        cli.main(["export", ".", "--check", str(path)])
+
+
 def test_engine_metric_corpus_reaches_native_sqlmesh_graph(tmp_path) -> None:
     engine = pytest.importorskip("semantic_rails.contracts")
     from sqlmesh_semantic_rails_contracts.cli import main

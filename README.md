@@ -41,9 +41,20 @@ semantic-rails-sqlmesh-contracts check \
 a 0.4 package whose `orders.yml` reads `table: fct_orders`, add
 `--model-map orders=analytics.fct_orders`.
 
-In CI, run `check` on every change to the SQLMesh project: it exits non-zero on
-an error, but it builds nothing and runs no audits, so keep your `sqlmesh plan`
-and audits. `report` always exits zero.
+Commit the contract and run two commands in CI:
+
+```shell
+semantic-rails-sqlmesh-contracts export \
+  /path/to/semantic_rails_package --check semantic_rails_contract.yml
+semantic-rails-sqlmesh-contracts check \
+  --project-dir . --contract-file semantic_rails_contract.yml
+```
+
+`export --check` writes nothing. It exits 1 with `CONTRACT_OUT_OF_DATE` when the
+package's models, tables or columns are no longer those in the contract; it
+ignores types and wording. `check` exits 1 when the SQLMesh project no longer
+fits the contract. Neither builds a table or runs an audit, so keep your
+`sqlmesh plan`. `report` always exits zero.
 
 Use `--json` or the `report` command for the versioned
 `ValidationReportV1` envelope:
@@ -188,15 +199,22 @@ This package validates SQLMesh metadata and model columns against a versioned
 Semantic Rails snapshot. It reads the SQLMesh project, not the data. It does not
 see:
 
-- a changed column type, unless you export with `--type-check compatible` or
-  `exact` and the contract carries types. `compatible` still accepts a change
-  within a type family, such as another decimal scale
+- a changed column type, unless you export with `--type-check compatible` and the
+  contract carries types. `compatible` still accepts a change within a type
+  family, such as fewer decimals. `exact` stops that too, but it compares the
+  spelling: it also stops a harmless wider type, and `varchar` against SQLMesh's
+  `TEXT`
 - a moved schema or catalog, unless the binding sets `sqlmesh_schema` or
   `sqlmesh_catalog`; only the table name is compared by default
 - a column that a Python model, or a query with a star or an unnamed output,
   no longer returns while the `MODEL` block still declares it
-- a change in the rows: another grain, duplicate keys, new nulls, another join,
-  filter, unit, currency or time zone, or renamed category values. Use SQLMesh
-  audits and tests for these
+- another definition, filter, source of a value or unit behind the same column
+  names and types
+- duplicate rows
+
+SQLMesh's own audits find the last two when a plan runs, if the `MODEL` block
+has them. For example, `audits (unique_values(columns := (order_key)))` stops
+duplicate keys, and a custom audit that compares a total with the source stops a
+changed filter or unit.
 
 It does not prove SQL equivalence and does not replace SQLMesh plans or audits.

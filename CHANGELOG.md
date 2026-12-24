@@ -22,6 +22,10 @@ reads the same payloads as before.
 - `export --physical-types false` exports from the package files alone, so a
   committed contract can be compared with a fresh export with or without a
   warehouse.
+- `export <package> --check <file>` writes nothing and exits 1 with
+  `CONTRACT_OUT_OF_DATE` when the package's models, tables or columns are no
+  longer those in the committed contract. It reads the package files alone and
+  ignores types, hashes and wording.
 - `check` compares the columns a `MODEL` block declares with the query's own
   output. A declared column that the query no longer returns now fails with
   `SQLMESH_COLUMN_MISSING`. It needs no warehouse. Declared columns stay as they

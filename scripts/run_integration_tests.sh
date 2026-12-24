@@ -116,6 +116,11 @@ if [[ "${EXPORT_TESTS:-true}" == "true" ]]; then
     exit 1
   fi
 fi
+if [[ "${EXPORT_TESTS:-true}" == "true" ]]; then
+  run_success "exported contract is up to date" "${CLI[@]}" export "${FIXTURE_DIR}" --check "${EXPORT_OUTPUT}"
+  sed 's/name: order_amount$/name: another_amount/' "${EXPORT_OUTPUT}" >"${EXPORT_OUTPUT}.old"
+  run_failure "contract is out of date" "CONTRACT_OUT_OF_DATE" "${CLI[@]}" export "${FIXTURE_DIR}" --check "${EXPORT_OUTPUT}.old"
+fi
 run_success "core expression and type checks" "${PYTHON[@]}" - <<'PY'
 from sqlmesh_semantic_rails_contracts._contracts import types_match
 assert types_match("varchar", "VARCHAR(255)", "compatible")
