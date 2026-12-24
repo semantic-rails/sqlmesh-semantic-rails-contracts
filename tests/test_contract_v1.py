@@ -468,6 +468,28 @@ def test_managed_columns_are_not_missing_from_the_query(tmp_path) -> None:
     assert report["ok"], report["issues"]
 
 
+@pytest.mark.parametrize(
+    ("relation", "binding", "reads_another_table"),
+    [
+        ("semantic_rails.fct_orders", {}, True),
+        ('warehouse.main."Fct_Orders"', {}, True),
+        ("semantic_rails.orders", {}, False),
+        ('another_schema."ORDERS"', {}, False),
+        ("fct_orders", {}, False),
+        ("semantic_rails.fct_orders", {"sqlmesh_identifier": "orders"}, False),
+        ("semantic_rails.fct_orders", {"sqlmesh_relation_name": "basic.semantic_rails.orders"}, False),
+    ],
+)
+def test_relation_names_the_table_the_bound_model_builds(relation, binding, reads_another_table) -> None:
+    spec = _spec()
+    spec["semantic"]["packages"][0]["resources"][1]["relation"] = relation
+    spec["binding"]["packages"][0]["resources"][1].update(binding)
+    issues = check_project(project_dir=ROOT / "integration_tests" / "basic", contract=spec)["issues"]
+    assert [row["code"] for row in issues] == ["SQLMESH_RELATION_MISMATCH"] * reads_another_table
+    if reads_another_table:
+        assert f"package reads {relation}, SQLMesh builds orders." in issues[0]["message"]
+
+
 def test_export_keeps_columns_the_warehouse_lacks() -> None:
     from sqlmesh_semantic_rails_contracts.exporter import export_semantic_contract
 

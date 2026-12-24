@@ -26,6 +26,11 @@ reads the same payloads as before.
   output. A declared column that the query no longer returns now fails with
   `SQLMESH_COLUMN_MISSING`. It needs no warehouse. Declared columns stay as they
   are for Python models and for a query with a star or an unnamed output.
+- `check` compares the table name in a schema-qualified `relation` with the
+  table the bound SQLMesh model builds, and fails with
+  `SQLMESH_RELATION_MISMATCH` when they differ. Case, quotes, schema and catalog
+  are ignored. A `sqlmesh_identifier` or `sqlmesh_relation_name` in the binding
+  wins; set one per model if you bind suffixed names.
 - Tests cover the 0.4 contract shape in `check`: schema-qualified relations,
   untyped columns and an empty `required_by`.
 - The metric portability test exports an authored package

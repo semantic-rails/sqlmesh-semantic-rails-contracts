@@ -1348,6 +1348,25 @@ def validate_metadata(resource: ContractResource, snapshot: ResourceSnapshot) ->
                 )
             )
 
+    # A schema-qualified relation names the table the package reads. Compare its table
+    # name only: CI may build in another schema. A name the binding sets itself wins.
+    relation = str(resource.raw.get("relation") or "")
+    if "." in relation and first_present(resource.raw, pairs["identifier"] + pairs["relation_name"]) is None:
+        table = relation.split(".")[-1]
+        if not metadata_values_match("identifier", table, snapshot.identifier):
+            table = table.strip('"`[]')
+            issues.append(
+                ContractIssue(
+                    metadata_issue_code("relation_name"),
+                    resource.severity,
+                    resource.package_id,
+                    resource.semantic_model_id,
+                    f"The Semantic Rails package reads {relation}, SQLMesh builds {snapshot.identifier}. "
+                    f"Bind the SQLMesh model that builds {table}, change table: in the package, or set "
+                    f"sqlmesh_identifier: {snapshot.identifier} in the binding if the names differ on purpose.",
+                )
+            )
+
     expected_tags = {str(value) for value in as_list(resource.raw.get("tags") or resource.raw.get("sqlmesh_tags"))}
     for tag in sorted(expected_tags - snapshot.tags):
         issues.append(
