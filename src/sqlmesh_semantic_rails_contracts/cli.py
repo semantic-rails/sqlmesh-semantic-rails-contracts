@@ -10,7 +10,7 @@ from pathlib import Path
 import yaml
 
 from .checker import assert_report, check_project, format_issue
-from .exporter import build_sqlmesh_contract
+from .exporter import build_sqlmesh_contract, out_of_date
 from .matrix import run_matrix, write_report
 
 
@@ -41,6 +41,14 @@ def main(argv: list[str] | None = None) -> int:
     export = subparsers.add_parser("export", help="Export a SQLMesh contract payload from Semantic Rails YAML")
     export.add_argument("semantic_package")
     export.add_argument("--output", "-o")
+    export.add_argument(
+        "--check",
+        metavar="FILE",
+        help=(
+            "Write nothing; exit 1 when the contract in FILE no longer has the package's models, tables "
+            "and columns. Reads the package files alone"
+        ),
+    )
     export.add_argument("--sqlmesh-model-prefix", default="")
     export.add_argument("--sqlmesh-model-suffix", default="")
     export.add_argument("--model-map", action="append", default=[])
@@ -112,6 +120,15 @@ def main(argv: list[str] | None = None) -> int:
                 if issue.get("severity", "error") in {"warn", "warning"} or not project.get("ok"):
                     print(format_issue(issue), file=stream)
         return 0 if result["ok"] else 1
+    if args.command == "export" and args.check:
+        if args.output:
+            parser.error("--check writes nothing; drop --output")
+        lines = out_of_date(args)
+        if lines:
+            lines = [f"CONTRACT_OUT_OF_DATE {line}" for line in lines]
+            raise SystemExit("\n".join([*lines, "Export the contract again and commit it."]))
+        print(f"{args.check} has the package's models, tables and columns.")
+        return 0
     if args.command == "export":
         payload = build_sqlmesh_contract(args)
         text = yaml.safe_dump(payload, sort_keys=False)

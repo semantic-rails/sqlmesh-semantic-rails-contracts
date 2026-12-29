@@ -49,10 +49,7 @@ def snapshot_from_model(
     external_model_type: type[Any],
 ) -> ResourceSnapshot:
     dialect = getattr(model, "dialect", None) or default_dialect
-    columns = normalize_columns(
-        getattr(model, "columns_to_types", None) or getattr(model, "columns", None) or {},
-        dialect,
-    )
+    columns = normalize_columns(built_columns(model), dialect)
     fqn = str(getattr(model, "fqn", None) or getattr(model, "name", None) or name)
     parts = fqn.split(".")
     catalog = unquote_identifier(parts[-3]) if len(parts) >= 3 else None
@@ -83,6 +80,25 @@ def snapshot_from_model(
         audits=audits,
         is_external=is_external,
     )
+
+
+def built_columns(model: Any) -> Any:
+    """The model's columns, without each one it declares but its query no longer returns.
+
+    SQLMesh reports the columns a MODEL block declares as they stand there. Where
+    the query's output names can't be read, the declared columns stay.
+    """
+    columns = getattr(model, "columns_to_types", None) or getattr(model, "columns", None) or {}
+    if not getattr(model, "columns_to_types_", None) or not getattr(model, "is_sql", False):
+        return columns
+    try:
+        query = model.render_query()
+    except Exception:
+        return columns
+    if query is None or query.is_star or not all(query.named_selects):
+        return columns
+    built = {name.lower() for name in (*query.named_selects, *model.managed_columns)}
+    return {name: data_type for name, data_type in columns.items() if name.lower() in built}
 
 
 def normalize_columns(raw_columns: Any, dialect: str | None) -> dict[str, Mapping[str, Any]]:

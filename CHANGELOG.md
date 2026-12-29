@@ -8,7 +8,7 @@ reads the same payloads as before.
 - Supports Semantic Rails engine 0.3.x and 0.4.x side by side: the `export`
   extra requires `semantic-rails>=0.3,<0.5`. Runtime checks still need no engine.
 - `compatibility.json` is manifest version 2: `engine.lines` declares each
-  supported line's range, exact release-test version (0.3.8 and 0.4.2), tag,
+  supported line's range, exact release-test version (0.3.8 and 0.4.3), tag,
   approved commit and `release_state`. CI runs the export lanes once per line
   at its exact pin from PyPI, and the publish workflow tests the exact wheel
   against each line's engine wheel. Release provenance is version 2 and lists
@@ -22,6 +22,19 @@ reads the same payloads as before.
 - `export --physical-types false` exports from the package files alone, so a
   committed contract can be compared with a fresh export with or without a
   warehouse.
+- `export <package> --check <file>` writes nothing and exits 1 with
+  `CONTRACT_OUT_OF_DATE` when the package's models, tables or columns are no
+  longer those in the committed contract. It reads the package files alone and
+  ignores types, hashes and wording.
+- `check` compares the columns a `MODEL` block declares with the query's own
+  output. A declared column that the query no longer returns now fails with
+  `SQLMESH_COLUMN_MISSING`. It needs no warehouse. Declared columns stay as they
+  are for Python models and for a query with a star or an unnamed output.
+- `check` compares the table name in a schema-qualified `relation` with the
+  table the bound SQLMesh model builds, and fails with
+  `SQLMESH_RELATION_MISMATCH` when they differ. Case, quotes, schema and catalog
+  are ignored. A `sqlmesh_identifier` or `sqlmesh_relation_name` in the binding
+  wins; set one per model if you bind suffixed names.
 - Tests cover the 0.4 contract shape in `check`: schema-qualified relations,
   untyped columns and an empty `required_by`.
 - The metric portability test exports an authored package

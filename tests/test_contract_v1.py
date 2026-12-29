@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from copy import deepcopy
 from importlib import resources
 from importlib.metadata import PackageNotFoundError, version
@@ -367,6 +368,69 @@ def test_export_selects_matching_packages_and_rejects_missing_models(monkeypatch
         cli.main(["export", ".", "--include-model", "absent"])
 
 
+def test_export_check_reports_a_contract_that_no_longer_fits_the_package(tmp_path, monkeypatch, capsys) -> None:
+    from sqlmesh_semantic_rails_contracts import cli, exporter
+
+    package = _spec()
+    package.pop("binding")
+    exported_with: list[bool] = []
+
+    def export(_, *, physical_types=True):
+        exported_with.append(physical_types)
+        return deepcopy(package)
+
+    monkeypatch.setattr(exporter, "export_semantic_contract", export)
+    path = tmp_path / "contract.yml"
+    assert cli.main(["export", ".", "--output", str(path)]) == 0
+    exported_with.clear()
+
+    def check(*extra: str) -> list[str]:
+        before = path.read_bytes()
+        try:
+            assert cli.main(["export", ".", "--check", str(path), *extra]) == 0
+            return []
+        except SystemExit as stop:
+            *lines, advice = str(stop.code).splitlines()
+            assert advice == "Export the contract again and commit it."
+            return lines
+        finally:
+            assert path.read_bytes() == before
+
+    assert check() == []
+    assert exported_with == [False]
+
+    rows = package["semantic"]["packages"][0]
+    rows["semantic_hash"] = "sha256:" + "0" * 64
+    package["semantic"]["producer"]["version"] = "9.9.9"
+    rows["resources"][0]["columns"][0].pop("data_type")
+    rows["resources"][0]["columns"][0].update(name="CUSTOMER_ID", required_by=["reworded"])
+    path.write_text("# A comment.\n" + path.read_text())
+    assert check() == []
+
+    orders = rows["resources"][1]
+    orders["columns"].append({"name": "shipping_usd", "required_by": []})
+    added = "CONTRACT_OUT_OF_DATE orders: the package reads column shipping_usd, the contract doesn't have it"
+    assert check() == [added]
+    assert check("--include-model", "customers") == []
+    orders["columns"] = [{"name": "order_id", "required_by": []}]
+    orders["relation"] = "main.fct_orders"
+    assert check() == [
+        "CONTRACT_OUT_OF_DATE orders: the package reads table main.fct_orders, the contract has none",
+        "CONTRACT_OUT_OF_DATE orders: the contract has column customer_id, the package doesn't read it",
+    ]
+    rows["resources"][1]["semantic_model_id"] = "sales"
+    assert check() == [
+        "CONTRACT_OUT_OF_DATE orders: the contract has this model, the package doesn't have it",
+        "CONTRACT_OUT_OF_DATE sales: the package has this model, the contract doesn't have it",
+    ]
+    rows["package_id"] = "renamed"
+    assert check() == ["CONTRACT_OUT_OF_DATE renamed: the contract doesn't have this package"]
+
+    path.write_text("packages: []\n")
+    with pytest.raises(SystemExit, match="holds no readable composed Semantic Rails contract"):
+        cli.main(["export", ".", "--check", str(path)])
+
+
 def test_engine_metric_corpus_reaches_native_sqlmesh_graph(tmp_path) -> None:
     engine = pytest.importorskip("semantic_rails.contracts")
     from sqlmesh_semantic_rails_contracts.cli import main
@@ -412,6 +476,81 @@ def test_engine_0_4_contract_shape_checks_natively() -> None:
     )
     rejected = check_project(project_dir=ROOT / "integration_tests" / "basic", contract=spec)
     assert {row["code"] for row in rejected["issues"]} == {"SQLMESH_COLUMN_MISSING"}
+
+
+def _customers_project(tmp_path: Path, old: str, new: str) -> Path:
+    """A copy of the basic project with one edit to its customers model."""
+    project = tmp_path / "basic"
+    shutil.copytree(
+        ROOT / "integration_tests" / "basic", project, ignore=shutil.ignore_patterns("target", ".cache", "logs")
+    )
+    model = project / "models" / "customers.sql"
+    text = model.read_text()
+    assert old in text
+    model.write_text(text.replace(old, new))
+    return project
+
+
+NAME_COLUMN = "  CAST('Ada Lovelace' AS TEXT) AS customer_name,\n"
+QUERY = "SELECT\n  CAST(1 AS INTEGER) AS customer_id,\n" + NAME_COLUMN + "  CAST('active' AS TEXT) AS customer_status"
+
+
+def test_declared_column_the_query_no_longer_returns_is_missing(tmp_path) -> None:
+    report = check_project(project_dir=_customers_project(tmp_path, NAME_COLUMN, ""), contract=_spec())
+    assert [(row["code"], row["semantic_model_id"]) for row in report["issues"]] == [
+        ("SQLMESH_COLUMN_MISSING", "customers")
+    ]
+    assert "customer_name" in report["issues"][0]["message"]
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("AS customer_name", "AS CUSTOMER_NAME"),
+        (QUERY, "SELECT * FROM raw.unlisted"),
+        ("'active' AS TEXT) AS customer_status", "'active' AS TEXT) AS customer_status, 1 + 1"),
+    ],
+    ids=["letter-case", "star", "unnamed-output"],
+)
+def test_declared_columns_stay_when_the_query_is_unclear_or_agrees(tmp_path, old: str, new: str) -> None:
+    report = check_project(project_dir=_customers_project(tmp_path, old, new), contract=_spec())
+    assert report["ok"], report["issues"]
+
+
+def test_managed_columns_are_not_missing_from_the_query(tmp_path) -> None:
+    project = _customers_project(tmp_path, "kind FULL", "kind SCD_TYPE_2_BY_COLUMN (unique_key customer_id, columns *)")
+    model = project / "models" / "customers.sql"
+    model.write_text(
+        model.read_text().replace("status TEXT\n", "status TEXT, valid_from TIMESTAMP, valid_to TIMESTAMP\n")
+    )
+    spec = _spec()
+    del spec["binding"]["packages"][0]["resources"][0]["sqlmesh_kind"]
+    columns = spec["semantic"]["packages"][0]["resources"][0]["columns"]
+    columns += [{"name": name, "required_by": []} for name in ("valid_from", "valid_to")]
+    report = check_project(project_dir=project, contract=spec)
+    assert report["ok"], report["issues"]
+
+
+@pytest.mark.parametrize(
+    ("relation", "binding", "reads_another_table"),
+    [
+        ("semantic_rails.fct_orders", {}, True),
+        ('warehouse.main."Fct_Orders"', {}, True),
+        ("semantic_rails.orders", {}, False),
+        ('another_schema."ORDERS"', {}, False),
+        ("fct_orders", {}, False),
+        ("semantic_rails.fct_orders", {"sqlmesh_identifier": "orders"}, False),
+        ("semantic_rails.fct_orders", {"sqlmesh_relation_name": "basic.semantic_rails.orders"}, False),
+    ],
+)
+def test_relation_names_the_table_the_bound_model_builds(relation, binding, reads_another_table) -> None:
+    spec = _spec()
+    spec["semantic"]["packages"][0]["resources"][1]["relation"] = relation
+    spec["binding"]["packages"][0]["resources"][1].update(binding)
+    issues = check_project(project_dir=ROOT / "integration_tests" / "basic", contract=spec)["issues"]
+    assert [row["code"] for row in issues] == ["SQLMESH_RELATION_MISMATCH"] * reads_another_table
+    if reads_another_table:
+        assert f"package reads {relation}, SQLMesh builds orders." in issues[0]["message"]
 
 
 def test_export_keeps_columns_the_warehouse_lacks() -> None:

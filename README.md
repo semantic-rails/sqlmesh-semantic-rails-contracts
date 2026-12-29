@@ -37,6 +37,25 @@ semantic-rails-sqlmesh-contracts check \
   --contract-file semantic_rails_contract.yml
 ```
 
+`export` binds each semantic model to the SQLMesh model with the same name. For
+a 0.4 package whose `orders.yml` reads `table: fct_orders`, add
+`--model-map orders=analytics.fct_orders`.
+
+Commit the contract and run two commands in CI:
+
+```shell
+semantic-rails-sqlmesh-contracts export \
+  /path/to/semantic_rails_package --check semantic_rails_contract.yml
+semantic-rails-sqlmesh-contracts check \
+  --project-dir . --contract-file semantic_rails_contract.yml
+```
+
+`export --check` writes nothing. It exits 1 with `CONTRACT_OUT_OF_DATE` when the
+package's models, tables or columns are no longer those in the contract; it
+ignores types and wording. `check` exits 1 when the SQLMesh project no longer
+fits the contract. Neither builds a table or runs an audit, so keep your
+`sqlmesh plan`. `report` always exits zero.
+
 Use `--json` or the `report` command for the versioned
 `ValidationReportV1` envelope:
 
@@ -113,6 +132,12 @@ Bindings may constrain:
 - catalog, schema, identifier, and relation name
 - severity, type checking, and extra-column policy
 
+When the contract's `relation` is schema-qualified (engine 0.4 always writes it
+so), its table name must match the table the bound model builds, or `check`
+fails with `SQLMESH_RELATION_MISMATCH`. Case, quotes, schema and catalog are
+ignored. A `sqlmesh_identifier` or `sqlmesh_relation_name` in the binding is
+checked instead, for example when a model name carries a suffix.
+
 Short model names must resolve uniquely. Prefer fully qualified SQLMesh names.
 
 ## Engine 0.3 and 0.4
@@ -150,7 +175,7 @@ binding major requires dual-read support before an engine starts emitting it.
 CI tests SQLMesh `0.235.2` exactly as the oldest supported release and the
 newest release allowed by the public specifier. Export lanes run once per
 engine line, at the exact release-test version `compatibility.json` pins for
-it: today `semantic-rails==0.3.8` and `semantic-rails==0.4.2`, on Python 3.11
+it: today `semantic-rails==0.3.8` and `semantic-rails==0.4.3`, on Python 3.11
 and 3.12. While a line's `release_state` is `candidate`, its lanes build only
 that line's exact approved `engine_candidate_sha`; maintainers change it to
 `released` once that commit is tagged and published, and required CI then
@@ -170,6 +195,26 @@ source, and artifact identities for each release.
 
 ## Scope
 
-This package validates SQLMesh metadata and physical columns against a
-versioned Semantic Rails snapshot. It does not prove SQL equivalence and does
-not replace SQLMesh plans or audits.
+This package validates SQLMesh metadata and model columns against a versioned
+Semantic Rails snapshot. It reads the SQLMesh project, not the data. It does not
+see:
+
+- a changed column type, unless you export with `--type-check compatible` and the
+  contract carries types. `compatible` still accepts a change within a type
+  family, such as fewer decimals. `exact` stops that too, but it compares the
+  spelling: it also stops a harmless wider type, and `varchar` against SQLMesh's
+  `TEXT`
+- a moved schema or catalog, unless the binding sets `sqlmesh_schema` or
+  `sqlmesh_catalog`; only the table name is compared by default
+- a column that a Python model, or a query with a star or an unnamed output,
+  no longer returns while the `MODEL` block still declares it
+- another definition, filter, source of a value or unit behind the same column
+  names and types
+- duplicate rows
+
+SQLMesh's own audits find the last two when a plan runs, if the `MODEL` block
+has them. For example, `audits (unique_values(columns := (order_key)))` stops
+duplicate keys, and a custom audit that compares a total with the source stops a
+changed filter or unit.
+
+It does not prove SQL equivalence and does not replace SQLMesh plans or audits.

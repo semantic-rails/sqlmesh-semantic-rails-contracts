@@ -9,7 +9,10 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+from yaml import YAMLError
+
 from . import __version__
+from ._contracts import load_contract_file
 
 SUPPORTED_ENGINES = "semantic-rails>=0.3,<0.5"
 
@@ -213,3 +216,49 @@ def build_sqlmesh_contract(args: Namespace) -> dict[str, Any]:
         "packages": binding_packages,
     }
     return {"semantic_rails_contracts": contract}
+
+
+def _checked_facts(contract: Mapping[str, Any]) -> dict[str, dict[str, tuple[str, dict[str, str]]]]:
+    """Per package and semantic model: its relation and its columns, keyed by lowercase name."""
+    return {
+        package["package_id"]: {
+            resource["semantic_model_id"]: (
+                str(resource.get("relation") or ""),
+                {column["name"].lower(): column["name"] for column in resource["columns"]},
+            )
+            for resource in package["resources"]
+        }
+        for package in contract["semantic"]["packages"]
+    }
+
+
+def out_of_date(args: Namespace) -> list[str]:
+    """What the contract in ``args.check`` no longer shares with the package files, one line each."""
+    path = Path(args.check).expanduser()
+    try:
+        contract = _checked_facts(load_contract_file(path))
+    except (OSError, ValueError, YAMLError, AttributeError, KeyError, TypeError) as exc:
+        raise SystemExit(f"{path} holds no readable composed Semantic Rails contract: {exc!r}") from exc
+    include = set(args.include_model or [])
+    fresh = build_sqlmesh_contract(Namespace(**{**vars(args), "physical_types": False}))
+    lines: list[str] = []
+    for package_id, models in _checked_facts(fresh["semantic_rails_contracts"]).items():
+        if package_id not in contract:
+            lines.append(f"{package_id}: the contract doesn't have this package")
+            continue
+        committed = {key: value for key, value in contract[package_id].items() if not include or key in include}
+        for model in sorted(models.keys() | committed.keys()):
+            if model not in committed:
+                lines.append(f"{model}: the package has this model, the contract doesn't have it")
+                continue
+            if model not in models:
+                lines.append(f"{model}: the contract has this model, the package doesn't have it")
+                continue
+            (relation, columns), (old_relation, old_columns) = models[model], committed[model]
+            if relation.lower() != old_relation.lower():
+                lines.append(f"{model}: the package reads table {relation}, the contract has {old_relation or 'none'}")
+            for key in sorted(columns.keys() - old_columns.keys()):
+                lines.append(f"{model}: the package reads column {columns[key]}, the contract doesn't have it")
+            for key in sorted(old_columns.keys() - columns.keys()):
+                lines.append(f"{model}: the contract has column {old_columns[key]}, the package doesn't read it")
+    return lines
