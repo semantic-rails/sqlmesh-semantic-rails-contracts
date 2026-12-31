@@ -8,15 +8,20 @@ parser.
 
 ## Install
 
+No version is on PyPI yet, so install from `main`:
+
 ```shell
-python -m pip install sqlmesh-semantic-rails-contracts
+python -m pip install "sqlmesh-semantic-rails-contracts @ git+https://github.com/semantic-rails/sqlmesh-semantic-rails-contracts.git@main"
 ```
+
+To pin an exact version, replace `main` with a full commit SHA.
 
 Contract generation also needs the engine-owned producer, Semantic Rails 0.3.x
 or 0.4.x (`semantic-rails>=0.3,<0.5`):
 
 ```shell
-python -m pip install "sqlmesh-semantic-rails-contracts[export]"  # Python 3.11+
+# Python 3.11+
+python -m pip install "sqlmesh-semantic-rails-contracts[export] @ git+https://github.com/semantic-rails/sqlmesh-semantic-rails-contracts.git@main"
 ```
 
 Export each package with the engine line it is written for: engine 0.4 reads a
@@ -94,11 +99,13 @@ validates that binding against a loaded SQLMesh context.
 See [CONTRACT_PAYLOAD_SPEC.md](CONTRACT_PAYLOAD_SPEC.md) and the schemas under
 [`schemas/`](schemas/).
 
-Canonical schema IDs resolve under
-`https://semantic-rails.com/schemas/`. The wheel also carries the SQLMesh
-schemas plus byte-identical copies of the engine-owned semantic-contract and
-validation-report schemas under `sqlmesh_semantic_rails_contracts/schemas` for
-offline registry use:
+Schema IDs start with `https://semantic-rails.com/schemas/`. They are canonical
+identifiers, not download addresses. Get the engine-owned schemas from the
+engine's [GitHub Releases](https://github.com/semantic-rails/semantic-rails/releases)
+or its wheel (`semantic_rails/contracts/`). This package's wheel carries the
+SQLMesh schemas plus byte-identical copies of the engine-owned semantic-contract
+and validation-report schemas under `sqlmesh_semantic_rails_contracts/schemas`,
+for offline registry use:
 
 ```python
 from sqlmesh_semantic_rails_contracts import SCHEMA_NAMES, load_schema
@@ -117,7 +124,7 @@ The v1 checker rejects:
 - binding attempts to redefine engine-owned semantic columns
 - schema-invalid or unknown fields in packages, resources, or columns
 
-Legacy `packages:` payloads are read during the 0.2 migration window and emit
+Legacy `packages:` payloads are read during the 0.x migration window and emit
 `LEGACY_CONTRACT_FORMAT` as a warning. New exports always use the split v1
 contract; legacy read support is eligible for removal only in the next adapter
 major.

@@ -3,7 +3,8 @@
 Before tagging a public release:
 
 1. Update `pyproject.toml` `version`; `__init__.__version__` is derived from installed metadata.
-2. Update `CHANGELOG.md`.
+2. Update `CHANGELOG.md`, and change the install commands in `README.md` from the
+   Git address to the PyPI package.
 3. For each engine line in `compatibility.json` `engine.lines`, run the manual
    **Engine compatibility canary** workflow against the exact engine candidate
    tag or full commit SHA and record its run URL.
